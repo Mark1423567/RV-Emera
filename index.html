@@ -649,19 +649,11 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between}
     <div class="qr-box">
       <div class="qr-card" id="sbp-card">Карта: не указана</div>
     </div>
-    <p class="order-note" id="sbp-note">Отсканируйте QR-код или переведите сумму по номеру карты. В комментарии к переводу укажите ник игрока. После оплаты нажмите «Я оплатил — получить ключ»: сайт выдаст вам один ключ активации. Введите его в личном кабинете — кнопка «Скачать этот лаунчер» станет зелёной.</p>
+    <p class="order-note" id="sbp-note">Отсканируйте QR-код или переведите сумму по номеру карты. В комментарии к переводу укажите ник игрока. После поступления оплаты продавец пришлёт вам ключ активации. Введите его в личном кабинете — кнопка «Скачать этот лаунчер» станет зелёной. Кнопка «Я оплатил — получить ключ» серая до покупки и откроется после активации кода в кабинете.</p>
     <div class="order-actions">
-      <button type="button" class="btn primary" id="sbp-get-key">Я оплатил — получить ключ</button>
+      <button type="button" class="btn primary" id="sbp-get-key" disabled aria-disabled="true">Я оплатил — получить ключ</button>
       <button type="button" class="btn ghost" id="sbp-copy-card">Скопировать номер карты</button>
       <button type="button" class="btn ghost" id="sbp-close2">Закрыть</button>
-    </div>
-    <div id="sbp-key-box" hidden>
-      <p class="order-note" id="sbp-key-note">Оплата принята. Ваш ключ активации:</p>
-      <div class="qr-card" id="sbp-key">—</div>
-      <div class="order-actions">
-        <button type="button" class="btn ghost" id="sbp-key-copy">Скопировать ключ</button>
-        <button type="button" class="btn primary" id="sbp-key-cab">Ввести ключ в кабинете</button>
-      </div>
     </div>
   </div>
 </dialog>
@@ -888,37 +880,6 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between}
     var sig = norm.slice(12, 16);
     return codeSig(prefix, payload) === sig ? plan : '';
   }
-  var PLAN_PREFIX = { '30 дней': 'RV30', '90 дней': 'RV90', 'Навсегда': 'RVAL' };
-  var ISSUED_KEYS_KEY = 'rvemerald_issued_keys_v1';
-  var PENDING_KEY = 'rvemerald_pending_key_v1';
-  function loadIssuedKeys(){ try { return JSON.parse(lsGet(ISSUED_KEYS_KEY) || '{}'); } catch (e) { return {}; } }
-  function saveIssuedKeys(o){ lsSet(ISSUED_KEYS_KEY, JSON.stringify(o)); }
-  function rndStr(n){
-    var out = '';
-    if (window.crypto && window.crypto.getRandomValues) {
-      var a = new Uint32Array(n);
-      window.crypto.getRandomValues(a);
-      for (var i = 0; i < n; i++) { out += KEY_ALPHABET.charAt(a[i] % KEY_ALPHABET.length); }
-    } else {
-      for (var j = 0; j < n; j++) { out += KEY_ALPHABET.charAt(Math.floor(Math.random() * KEY_ALPHABET.length)); }
-    }
-    return out;
-  }
-  function issueKey(plan){
-    var prefix = PLAN_PREFIX[plan] || 'RV30';
-    var issued = loadIssuedKeys();
-    var used = loadUsedCodes();
-    var key = '';
-    for (var t = 0; t < 50; t++) {
-      var payload = rndStr(8);
-      key = prefix + '-' + payload.slice(0, 4) + '-' + payload.slice(4, 8) + '-' + codeSig(prefix, payload);
-      var hk = hash('rvem:' + normCode(key));
-      if (!issued[key] && !used[hk]) { break; }
-    }
-    issued[key] = { plan: plan, nick: currentNick() || '', date: fmtDate(Date.now()), ts: Date.now() };
-    saveIssuedKeys(issued);
-    return key;
-  }
   var ACCESS_HASH = {
     '1425721076': '30 дней',
     '313894870': '30 дней',
@@ -1042,6 +1003,16 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between}
       buy.textContent = 'Купить лаунчер';
       note.textContent = 'Купите лаунчер по любому тарифу, оплатите и введите код активации от продавца — после этого кнопка «Скачать этот лаунчер» станет зелёной и активной.';
     }
+    syncSbpGetKey();
+  }
+  function syncSbpGetKey(){
+    var btn = document.getElementById('sbp-get-key');
+    if (!btn) { return; }
+    var p = purchaseOf(currentNick());
+    var ok = !!(p && !isExpired(p));
+    btn.disabled = !ok;
+    btn.setAttribute('aria-disabled', ok ? 'false' : 'true');
+    btn.title = ok ? '' : 'Кнопка откроется после покупки — после активации кода в кабинете.';
   }
   function openCabinet(){
     if (!currentNick()) { openAuth(); return; }
@@ -1049,11 +1020,6 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between}
     var codeMsg = document.getElementById('cab-code-msg');
     if (codeInput) { codeInput.value = ''; }
     if (codeMsg) { codeMsg.textContent = ''; codeMsg.className = 'msg'; }
-    var pendingKey = lsGet(PENDING_KEY);
-    if (pendingKey) {
-      lsDel(PENDING_KEY);
-      if (codeInput) { codeInput.value = pendingKey; }
-    }
     renderCabinet();
     if (cabDlg.showModal) { cabDlg.showModal(); } else { cabDlg.setAttribute('open', ''); }
   }
@@ -1114,6 +1080,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between}
       box.appendChild(mkBtn('auth-open', 'Регистрация', openAuth));
     }
     updateOrderNick();
+    syncSbpGetKey();
   }
 
   document.getElementById('auth-tab-reg').addEventListener('click', function(){ setMode('register'); });
@@ -1177,17 +1144,18 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between}
     });
     var qrLabel = document.getElementById('sbp-qr-label');
     if (qrLabel) { qrLabel.textContent = priceDigits ? 'QR-код на ' + priceDigits + ' ₽' : 'QR-код для оплаты'; }
-    var keyBox = document.getElementById('sbp-key-box');
-    if (keyBox) { keyBox.hidden = true; }
-    var getKeyBtn = document.getElementById('sbp-get-key');
-    if (getKeyBtn) { getKeyBtn.hidden = false; getKeyBtn.disabled = false; }
-    document.getElementById('sbp-key').textContent = '—';
+    syncSbpGetKey();
     if (orderDlg.close) { orderDlg.close(); } else { orderDlg.removeAttribute('open'); }
     if (sbpDlg.showModal) { sbpDlg.showModal(); } else { sbpDlg.setAttribute('open', ''); }
   });
   document.getElementById('sbp-close').addEventListener('click', closeSbp);
   document.getElementById('sbp-close2').addEventListener('click', closeSbp);
   sbpDlg.addEventListener('click', function(e){ if (e.target === sbpDlg) { closeSbp(); } });
+  document.getElementById('sbp-get-key').addEventListener('click', function(){
+    if (this.disabled) { return; }
+    closeSbp();
+    openCabinet();
+  });
 
   // после открытия окна заказа обновляем ник игрока
   Array.prototype.slice.call(document.querySelectorAll('.plan-btn')).forEach(function(btn){
@@ -1220,51 +1188,6 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between}
     } else {
       done(fb());
     }
-  });
-
-  document.getElementById('sbp-get-key').addEventListener('click', function(){
-    var plan = document.getElementById('sbp-plan').textContent;
-    var key = issueKey(plan);
-    document.getElementById('sbp-key').textContent = key;
-    document.getElementById('sbp-key-box').hidden = false;
-    this.hidden = true;
-    this.disabled = true;
-    document.getElementById('sbp-key-note').textContent = 'Оплата принята. Ваш ключ активации (сохраните его):';
-  });
-
-  document.getElementById('sbp-key-copy').addEventListener('click', function(){
-    var btn = this;
-    var text = document.getElementById('sbp-key').textContent;
-    function done(ok) {
-      btn.textContent = ok ? 'Ключ скопирован' : 'Не удалось скопировать';
-      setTimeout(function(){ btn.textContent = 'Скопировать ключ'; }, 1600);
-    }
-    function fb() {
-      try {
-        var ta = document.createElement('textarea');
-        ta.value = text;
-        ta.setAttribute('readonly', '');
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        var ok = document.execCommand('copy');
-        ta.remove();
-        return ok;
-      } catch (e) { return false; }
-    }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(function(){ done(true); }, function(){ done(fb()); });
-    } else {
-      done(fb());
-    }
-  });
-
-  document.getElementById('sbp-key-cab').addEventListener('click', function(){
-    var key = document.getElementById('sbp-key').textContent;
-    if (key && key !== '—') { lsSet(PENDING_KEY, key); }
-    closeSbp();
-    openCabinet();
   });
 
   document.getElementById('cab-activate-btn').addEventListener('click', function(){
